@@ -451,50 +451,32 @@ class KDNode(Node):
 
 
     def _search_node(self, point, k, results, get_dist, counter, prune=True):
-        if not self:
-            return
+        # Defer the far side until the near side has tightened the
+        # heap bound. A custom metric need not admit plane pruning.
+        stack = [(self, None)]
+        while stack:
+            node, plane_dist = stack.pop()
+            if not node:
+                continue
+            if (prune and plane_dist is not None and len(results) >= k
+                    and plane_dist >= -results[0][0]):
+                continue
 
-        nodeDist = get_dist(self)
-
-        # Add current node to the priority queue if it closer than
-        # at least one point in the queue.
-        #
-        # If the heap is at its capacity, we need to check if the
-        # current node is closer than the current farthest node, and if
-        # so, replace it.
-        item = (-nodeDist, next(counter), self)
-        if len(results) >= k:
-            if -nodeDist > results[0][0]:
+            item = (-get_dist(node), next(counter), node)
+            if len(results) < k:
+                heapq.heappush(results, item)
+            elif item[0] > results[0][0]:
                 heapq.heapreplace(results, item)
-        else:
-            heapq.heappush(results, item)
 
-        # get the splitting plane
-        split_plane = self.data[self.axis]
-        # get the distance between the point and the splitting plane
-        plane_dist = get_dist(self, axis=self.axis)
-
-        # Search the side of the splitting plane that the point is in
-        if point[self.axis] < split_plane:
-            if self.left is not None:
-                self.left._search_node(point, k, results, get_dist, counter,
-                                       prune=prune)
-        else:
-            if self.right is not None:
-                self.right._search_node(point, k, results, get_dist, counter,
-                                        prune=prune)
-
-        # Search the other side of the splitting plane if it may contain
-        # points closer than the farthest point in the current results.
-        if not prune or -plane_dist > results[0][0] or len(results) < k:
-            if point[self.axis] < split_plane:
-                if self.right is not None:
-                    self.right._search_node(point, k, results, get_dist,
-                                            counter, prune=prune)
+            plane_dist = get_dist(node, axis=node.axis)
+            if point[node.axis] < node.data[node.axis]:
+                near, far = node.left, node.right
             else:
-                if self.left is not None:
-                    self.left._search_node(point, k, results, get_dist,
-                                           counter, prune=prune)
+                near, far = node.right, node.left
+            if far:
+                stack.append((far, plane_dist))
+            if near:
+                stack.append((near, None))
 
 
     @require_axis
@@ -520,28 +502,22 @@ class KDNode(Node):
 
 
     def _search_nn_dist(self, point, dist, results, get_dist):
-        if not self:
-            return
+        stack = [self]
+        while stack:
+            node = stack.pop()
+            if not node:
+                continue
+            if get_dist(node) < dist:
+                results.append(node.data)
 
-        nodeDist = get_dist(self)
-
-        if nodeDist < dist:
-            results.append(self.data)
-
-        # get the splitting plane
-        split_plane = self.data[self.axis]
-        # dist is compared against squared distances, so the distance to the
-        # splitting plane has to be squared as well
-        plane_dist = self.axis_dist(point, self.axis)
-
-        # Search each side of the splitting plane that may contain points
-        # within the given distance
-        if point[self.axis] <= split_plane or plane_dist < dist:
-            if self.left is not None:
-                self.left._search_nn_dist(point, dist, results, get_dist)
-        if point[self.axis] >= split_plane or plane_dist < dist:
-            if self.right is not None:
-                self.right._search_nn_dist(point, dist, results, get_dist)
+            # Both distances are squared. Push right first to retain
+            # the left-before-right order of the recursive search.
+            axis = node.axis
+            crosses = node.axis_dist(point, axis) < dist
+            if node.right and (crosses or point[axis] >= node.data[axis]):
+                stack.append(node.right)
+            if node.left and (crosses or point[axis] <= node.data[axis]):
+                stack.append(node.left)
 
 
     @require_axis

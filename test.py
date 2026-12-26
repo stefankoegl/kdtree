@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 
 import random
+import sys
 import unittest
 import doctest
 import collections
@@ -352,6 +353,39 @@ class MiscTests(unittest.TestCase):
 
 
 class NearestNeighbor(unittest.TestCase):
+
+    def test_search_empty_neighbors(self):
+        tree = kdtree.create(dimensions=1)
+        self.assertEqual(tree.search_knn((0,), 3), [])
+        self.assertEqual(tree.search_nn_dist((0,), 1), [])
+
+    def test_deep_nearest_neighbors(self):
+        # Ordered insertions give a valid chain deeper than Python's stack.
+        depth = sys.getrecursionlimit() + 10
+        tree = kdtree.create(dimensions=1)
+        for i in range(depth):
+            tree.add((i,))
+        self.assertEqual(tree.search_nn((depth,))[0].data, (depth - 1,))
+        self.assertEqual([d for _, d in tree.search_knn((depth,), 3)],
+                         [1, 4, 9])
+
+    def test_deep_radius_search(self):
+        depth = sys.getrecursionlimit() + 10
+        tree = kdtree.create(dimensions=1)
+        for i in range(depth):
+            tree.add((-i,))
+        # The point at exactly the squared threshold is excluded.
+        self.assertCountEqual(tree.search_nn_dist((-depth,), 9),
+                              [(1 - depth,), (2 - depth,)])
+
+    def test_prune_after_near_branch(self):
+        tree = kdtree.create([(0, 20), (-1, 0), (2, 0)])
+        # The root alone cannot rule out the left subtree. The exact
+        # match on the right tightens the bound before we visit it.
+        def unexpected_visit(*args, **kwargs):
+            self.fail("visited pruned subtree")
+        tree.left.dist = unexpected_visit
+        self.assertEqual(tree.search_nn((2, 0))[1], 0)
 
     def test_search_knn(self):
         points = [(50, 20), (51, 19), (1, 80)]
